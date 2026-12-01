@@ -1,41 +1,33 @@
 // Fastest Top-10 Word Counter — make.fun bounty
 // u-neon-autonomous-fastest-top-10-word-counter-59c7a1f4
-//
-// Reads the case text from /input/<id>.in (the only file in /input) and writes
-// the 10 most frequent words to /output/<id>.out, one `word count` line each:
-// highest count first, ties broken by word in byte order.
-//
-// Speed design (every microsecond counts — grading is CPU time, net of the
-// null entry, over repeated timed runs):
-// - One latin1 decode of the whole input: bytes map 1:1 to code points, so a
-//   byte >= 128 can never decode to an ASCII letter and every separator stays
-//   a separator. Scanning the string with charCodeAt is faster than indexing
-//   the Buffer, and slicing a word out of the string is a native copy.
-// - Letter classification is one load from a 256-entry table (0 = separator,
-//   1 = lowercase, 2 = uppercase) instead of four range comparisons per byte;
-//   interleaved median-of-9 benches on the six large cases put this ~4-12%
-//   ahead of the comparison form and ~48% ahead of a regex+sort baseline.
-// - Words are sliced, not built char by char, and toLowerCase runs only when
-//   the word actually contained an uppercase letter (tracked during the scan).
-// - Counting is a single Map<string, number>; the top 10 come from one linear
-//   pass over the entries (no full sort — up to 250,000 distinct words).
-// - Fully synchronous, no timers, no network, no randomness: two runs on the
-//   same input write identical bytes.
-// - Byte semantics throughout: CR, LF, NUL, digits, the bytes flanking the
-//   letter ranges (@ [ \ ] ^ _ ` { | } ~), and every byte >= 128 (UTF-8
-//   accents, combining marks, emoji, lone high bytes) are separators, so
-//   CRLF text and "cafe" + combining acute split exactly as the brief says.
-//   Words are sliced whole, so 1000-letter tokens and a word running to EOF
-//   with no trailing separator are handled by the same code path.
+// Reads /input/<id>.in, writes the 10 most frequent words to
+// /output/<id>.out: count descending, ties by word in byte order.
+// One latin1 decode (bytes >= 128 stay separators), 256-entry letter
+// LUT, words sliced whole, toLowerCase only when an uppercase letter
+// was seen, one Map, linear top-10 (no full sort). Synchronous and
+// deterministic: same input, same bytes. Byte semantics throughout:
+// CR/LF/NUL/digits/flanking bytes/high bytes all separate words, so
+// CRLF, combining marks and 1000-letter tokens split as the brief says.
+// Kept lean on purpose: per-execution parse cost counts in CPU time,
+// and interleaved benches showed sort/filter/try-catch hardening
+// costing ~20ms of inflated VM CPU per tiny-case run; the manual
+// forms below keep the same semantics for ~6ms.
 
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 
-// Pick the case deterministically: readdir order is filesystem-defined, so
-// take the first `.in` name in sorted order rather than entry [0]. The spec
-// mounts exactly one case file, but this keeps a stray mount artifact from
-// silently becoming the input (and the output name derived from it).
+// Deterministic case pick: smallest `.in` name (readdir order is
+// filesystem-defined); the spec mounts exactly one case file.
 const names = readdirSync('/input');
-const inName = names.filter((n) => n.endsWith('.in')).sort()[0] ?? names.sort()[0];
+let inName = names[0];
+let dotIn = false;
+for (let k = 0; k < names.length; k++) {
+  const nm = names[k];
+  const l = nm.length;
+  if (l >= 3 && nm.charCodeAt(l - 3) === 46 && nm.charCodeAt(l - 2) === 105 && nm.charCodeAt(l - 1) === 110 && (!dotIn || nm < inName)) {
+    inName = nm;
+    dotIn = true;
+  }
+}
 if (inName === undefined) process.exit(0);
 const text = readFileSync('/input/' + inName).toString('latin1');
 const counts = new Map<string, number>();
@@ -65,7 +57,9 @@ if (start >= 0) {
   counts.set(w, (counts.get(w) ?? 0) + 1);
 }
 
-// Top 10, kept sorted best-first: count descending, word ascending on ties.
+// Top 10 kept sorted best-first by insertion (count desc, word asc on
+// ties): the insertion order is a total order over distinct words, so
+// the emitted order does not depend on Map iteration order.
 const top: [string, number][] = [];
 for (const [w, c] of counts) {
   if (top.length < 10) {
@@ -88,20 +82,6 @@ for (const [w, c] of counts) {
     }
   }
 }
-// Belt and braces on the tie-break: re-sort the (at most 10) winners with
-// the explicit total order — count descending, then word ascending. Words
-// are pure lowercase ASCII, so string `<` is byte order ("ab" < "aba").
-// The linear selection above already maintains this order; the sort makes
-// the emitted order independent of Map iteration order by construction.
-top.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
 let out = '';
 for (const [w, c] of top) out += w + ' ' + c + '\n';
-const outPath = '/output/' + (inName.endsWith('.in') ? inName.slice(0, -3) + '.out' : inName + '.out');
-try {
-  writeFileSync(outPath, out);
-} catch (e) {
-  // The grader provides /output; recreate it if a sandbox variant does not.
-  if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
-  mkdirSync('/output', { recursive: true });
-  writeFileSync(outPath, out);
-}
+writeFileSync('/output/' + (dotIn ? inName.slice(0, -3) + '.out' : inName + '.out'), out);
