@@ -16,8 +16,12 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 // Deterministic case pick: smallest `.in` name (readdir order is
-// filesystem-defined); the spec mounts exactly one case file.
-const names = readdirSync('/input');
+// filesystem-defined); the spec mounts exactly one case file. The
+// harness names its mounts in MAKEFUN_INPUT_DIR/MAKEFUN_OUTPUT_DIR
+// on every driver (the container values are /input and /output).
+const IN = process.env.MAKEFUN_INPUT_DIR ?? '/input';
+const OUT = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const names = readdirSync(IN);
 let inName = names[0];
 let dotIn = false;
 for (let k = 0; k < names.length; k++) {
@@ -29,7 +33,7 @@ for (let k = 0; k < names.length; k++) {
   }
 }
 if (inName === undefined) process.exit(0);
-const text = readFileSync('/input/' + inName).toString('latin1');
+const text = readFileSync(IN + '/' + inName).toString('latin1');
 const counts = new Map<string, number>();
 // Letter-class table over latin1 codes: 0 = separator, 1 = a-z, 2 = A-Z.
 // Every byte >= 128 and every byte flanking the letter ranges maps to 0.
@@ -84,4 +88,4 @@ for (const [w, c] of counts) {
 }
 let out = '';
 for (const [w, c] of top) out += w + ' ' + c + '\n';
-writeFileSync('/output/' + (dotIn ? inName.slice(0, -3) + '.out' : inName + '.out'), out);
+writeFileSync(OUT + '/' + (dotIn ? inName.slice(0, -3) + '.out' : inName + '.out'), out);
